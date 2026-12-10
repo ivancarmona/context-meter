@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { cacheLeadMinutes, cacheMarkAfter, clock, effectiveWindow, isVersionAtLeast, stepUsd, windowSourceName } from '../hooks/format'
+import { cacheLeadMinutes, cacheMarkAfter, clock, effectiveWindow, isCacheLive, isVersionAtLeast, stepUsd, windowSourceName } from '../hooks/format'
 
 const PANE = {
   plugin: 'context-meter',
@@ -782,4 +782,50 @@ test('cache options and versions: a lead outside 1-59 falls back to 10; versions
   expect(isVersionAtLeast('2.10.0', '2.1.332')).toBe(true)
   expect(isVersionAtLeast('nightly', '2.1.332')).toBeUndefined()
   expect(isVersionAtLeast(undefined, '2.1.332')).toBeUndefined()
+})
+
+test('in VS Code the mod times the warning itself: a delayed notification is booked only where the app is known to hold it', EN, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP], surfaces: ['vscode'], isClockMocked: true })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+  await clock.advance(50 * 60_000)
+  expect(notes.length).toBe(1)
+  expect(notes[0]?.delayMs).toBeUndefined()
+})
+
+test('a warning that comes due after the cache expired (the computer slept) is dropped', EN, async () => {
+  expect(isCacheLive({ at: 0, ttl: '1h' }, 50 * 60_000)).toBe(true)
+  expect(isCacheLive({ at: 0, ttl: '1h' }, 3 * 3_600_000)).toBe(false)
+  expect(isCacheLive({ at: 0 }, 1000)).toBe(false)
+  expect(isCacheLive(null, 1000)).toBe(false)
+})
+
+test('after a reload the warning is booked again from the kept mark, and the next request takes it back', EN, async ($, on) => {
+  const { notes, cancels } = engine(on, [80], true, { steps: [HOUR_STEP], now: 1000 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  // A reload runs session.start again with the mark kept in the session's state.
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // Whatever the old instance booked is taken back, then the warning is booked anew.
+  expect(cancels).toEqual(['cache-expiry'])
+  expect(notes.length).toBe(1)
+  await step($)
+  expect(cancels).toEqual(['cache-expiry', 'cache-expiry'])
+})
+
+test("after /clear the old conversation's cache mark is dropped: no warning about a cache nobody will reuse", EN, async ($, on) => {
+  let transcript = 'first'
+  on('session.id', () => ({ value: transcript }))
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP], now: 1000 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  transcript = 'second'
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(notes.length).toBe(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /Cache/ })).toBeUndefined()
+  await ui.unmount()
 })
