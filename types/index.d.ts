@@ -25,6 +25,16 @@ export type MemoryRow = Row & { origin: string }
 
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 
+/** How long a prompt-cache write lives: five minutes or one hour. */
+export type CacheTtl = '5m' | '1h'
+
+/**
+ * The main loop's last request as the cache sees it: when it left and how long
+ * its cache lives. No `ttl` when the lifetime is unknown (a write the provider
+ * did not name, or reads before any write was seen).
+ */
+export type CacheMark = { at: number; ttl?: CacheTtl }
+
 /** One reading of the context window, as the pane draws it. */
 export type Snapshot = {
   at: number
@@ -59,6 +69,7 @@ declare module 'claude-code' {
       isOpen: boolean
       sections: Record<string, boolean>
       spend: Shaped<Spend>
+      cache: Shaped<CacheMark | null>
     }
   }
 }

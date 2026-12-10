@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { effectiveWindow, stepUsd, windowSourceName } from '../hooks/format'
+import { cacheMarkAfter, effectiveWindow, stepUsd, windowSourceName } from '../hooks/format'
 
 const PANE = {
   plugin: 'context-meter',
@@ -583,4 +583,27 @@ test("no origin line when the window is the model's own", EN, async ($, on) => {
 test('a source the mod does not know is shown as the engine names it', EN, async () => {
   expect(windowSourceName('model-default', 'es')).toBe('por defecto del modelo')
   expect(windowSourceName('something-new', 'en')).toBe('something-new')
+})
+
+// One request's cache figures: reads, writes and how the writes split by lifetime.
+const cacheUse = (read: number, write: number, w5m?: number, w1h?: number) => ({
+  cache_read_input_tokens: read,
+  cache_creation_input_tokens: write,
+  ...(w5m === undefined ? {} : { ephemeral_5m_input_tokens: w5m }),
+  ...(w1h === undefined ? {} : { ephemeral_1h_input_tokens: w1h }),
+})
+
+test('cache mark: the lifetime comes from the writes, a read keeps it, an unnamed write makes it unknown', EN, async () => {
+  expect(cacheMarkAfter(null, 1000, cacheUse(0, 5000, 0, 5000))).toEqual({ at: 1000, ttl: '1h' })
+  expect(cacheMarkAfter(null, 1000, cacheUse(0, 5000, 5000, 0))).toEqual({ at: 1000, ttl: '5m' })
+  // Both lifetimes written: the shorter one decides.
+  expect(cacheMarkAfter(null, 1000, cacheUse(0, 5000, 2000, 3000))).toEqual({ at: 1000, ttl: '5m' })
+  // A read alone refreshes the clock and keeps the last write's lifetime.
+  expect(cacheMarkAfter({ at: 1000, ttl: '1h' }, 9000, cacheUse(80_000, 0))).toEqual({ at: 9000, ttl: '1h' })
+  expect(cacheMarkAfter(null, 9000, cacheUse(80_000, 0))).toEqual({ at: 9000 })
+  // A write whose lifetime the provider does not name: unknown, so nothing is assumed.
+  expect(cacheMarkAfter({ at: 1000, ttl: '1h' }, 9000, cacheUse(0, 5000))).toEqual({ at: 9000 })
+  // No cache touched: the mark stands.
+  expect(cacheMarkAfter({ at: 1000, ttl: '1h' }, 9000, cacheUse(0, 0))).toEqual({ at: 1000, ttl: '1h' })
+  expect(cacheMarkAfter(null, 9000, cacheUse(0, 0))).toBeNull()
 })
