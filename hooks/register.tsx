@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, Register } from 'claude-code'
 
-import type { Detail, Lang, Snapshot, Spend } from '../types'
+import type { CacheMark, Detail, Lang, Snapshot, Spend } from '../types'
 import type { Billing, Currency } from './format'
 import {
   addStep,
@@ -10,9 +10,16 @@ import {
   modelShort,
   money,
   byOrigin,
+  cacheLeadMinutes,
+  cacheLine,
+  cacheMarkAfter,
+  cacheWarnDelay,
   categoryName,
   clock,
   effectiveWindow,
+  isCacheLive,
+  isVersionAtLeast,
+  CACHE_MIN_VERSION,
   kTokens,
   levelColor,
   limitName,
@@ -47,6 +54,77 @@ const spend = atom({ plugin: 'context-meter', key: 'spend' } as const, { started
   shape: 'spend-1',
 })
 
+// The main loop's last request and its cache lifetime, to tell when the cache expires.
+// Kept across a reload, like the spend totals.
+const cacheMark = atom({ plugin: 'context-meter', key: 'cache' } as const, null as CacheMark | null, { shape: 'cache-1' })
+
+// The cache warning: one booked notification in an app (held by the app, under a
+// fixed key) or the mod's own timer in a terminal, where a delayed one fires at once.
+const CACHE_KEY = 'cache-expiry'
+let cacheTimer: { cancel: () => void } | undefined
+let isCacheBooked = false
+let isCacheWarnOn = true
+let cacheWarnMinutes = 10
+// Whether the engine reports cache lifetimes: false below 2.1.332, undefined when its version cannot be read.
+let isCacheSupported: boolean | undefined
+
+// Takes back whatever warning is pending: the person is at the session again.
+async function cancelCacheWarn($: EngineInterface): Promise<void> {
+  cacheTimer?.cancel()
+  cacheTimer = undefined
+  if (!isCacheBooked) return
+  isCacheBooked = false
+  try {
+    await $.ui.cancelNotify(CACHE_KEY)
+  } catch {
+    // A booking the host no longer holds has nothing to take back.
+  }
+}
+
+// Books the warning for `cacheWarnMinutes` before the main loop's cache expires.
+async function scheduleCacheWarn($: EngineInterface): Promise<void> {
+  await cancelCacheWarn($)
+  if (!isCacheWarnOn || isCacheSupported === false) return
+  const delay = cacheWarnDelay(await read($, cacheMark), await $.clock.now(), cacheWarnMinutes)
+  if (delay === undefined) return
+  const surfaces = await $.session.surfaces()
+  // A -p run draws nowhere: nobody to warn.
+  if (surfaces.length === 0) return
+  const s = await read($, snapshot)
+  const text = strings(lang).cacheWarn(cacheWarnMinutes, s?.tokens === undefined ? undefined : kTokens(s.tokens))
+  // Only the desktop and mobile apps are known to hold a delayed notification; a
+  // terminal raises it at once, and the editor is not known to wait. There the
+  // mod times it itself, and drops it if it comes due late (the computer slept).
+  if (!surfaces.every(x => x === 'desktop' || x === 'mobile')) {
+    cacheTimer = $.clock.after(delay, () => {
+      cacheTimer = undefined
+      void (async () => {
+        if (!isCacheLive(await read($, cacheMark), await $.clock.now())) return
+        await $.ui.notify(text)
+      })().catch(() => undefined)
+    })
+    return
+  }
+  const sent = await $.ui.notify(text, { key: CACHE_KEY, delayMs: delay, untilBack: true })
+  isCacheBooked = sent.isSent
+}
+
+// The transcript's id, which /clear changes; undefined where the engine cannot say.
+async function sessionId($: EngineInterface): Promise<string | undefined> {
+  try {
+    return await $.session.id()
+  } catch {
+    return undefined
+  }
+}
+
+// The pane's cache line; the clock is read only when there is a mark to time.
+async function paneCacheLine($: EngineInterface): Promise<string | undefined> {
+  if (!isCacheWarnOn) return undefined
+  const mark = await read($, cacheMark)
+  return cacheLine(mark, mark ? await $.clock.now() : 0, lang, isCacheSupported)
+}
+
 // Sections open until folded; every other section starts folded.
 const DEFAULT_OPEN: Record<string, boolean> = { guide: true, spend: true }
 
@@ -65,6 +143,8 @@ type Shown = {
   width: number
   sections: Record<string, boolean>
   spend: Spend
+  // The pane's cache line, already worded; absent when there is nothing to say.
+  cache?: string
   onRefresh: () => void
   onRecount: () => void
   onToggle: (key: string) => void
@@ -354,6 +434,7 @@ function detailView(els: Els, s: Snapshot | null, o: Shown) {
       )}
       {guidelines(els, s, rows)}
       {isApi && byModel(els, s, o.spend, rows)}
+      {o.cache !== undefined && <Text dimColor>{o.cache}</Text>}
       {o.showRateLimits && limits.length > 0 && (
         <Box flexDirection="column">
           <Text bold>{t.limits}</Text>
@@ -376,6 +457,8 @@ function detailView(els: Els, s: Snapshot | null, o: Shown) {
 
 export const register: Register = (on, options) => {
   warnPercent = typeof options.warnPercent === 'number' ? options.warnPercent : 80
+  isCacheWarnOn = options.cacheWarn !== false
+  cacheWarnMinutes = cacheLeadMinutes(options.cacheWarnMinutes)
   lang = pickLang(options.language, undefined, systemLocale())
   const showCost = options.showCost === true
   const showRateLimits = options.showRateLimits !== false
@@ -435,6 +518,12 @@ export const register: Register = (on, options) => {
       configured = undefined
     }
     lang = pickLang(options.language, configured, systemLocale())
+    try {
+      isCacheSupported = isVersionAtLeast((await $.session.version()).version, CACHE_MIN_VERSION)
+    } catch {
+      // An engine without $.session.version: the cache figures themselves decide.
+      isCacheSupported = undefined
+    }
     await $.command.register({ name: COMMAND, description: 'Open or close the context-meter detail pane' })
     // Clears the status line an earlier version left pinned.
     $.ui.status(undefined)
@@ -446,6 +535,21 @@ export const register: Register = (on, options) => {
       await update($, isOpen, () => up)
     }
     void refresh($, 'summary')
+    // After a reload the timer and the booking flag are gone, the session's mark is
+    // not: take back any booking still held and book the warning again from the mark.
+    // A fresh session has no mark, and nothing to take back.
+    try {
+      // A new conversation (/clear) has another transcript: the old mark speaks of a
+      // cache nobody will reuse.
+      const id = await sessionId($)
+      if ((await read($, cacheMark))?.session !== id) await update($, cacheMark, () => null)
+      if ((await read($, cacheMark)) !== null) {
+        isCacheBooked = true
+        await scheduleCacheWarn($)
+      }
+    } catch {
+      // The next turn books it again.
+    }
     return result
   })
 
@@ -456,6 +560,11 @@ export const register: Register = (on, options) => {
     } catch {
       // A failed reading leaves the last snapshot on screen; the turn is unaffected.
     }
+    try {
+      await scheduleCacheWarn($)
+    } catch {
+      // No warning this time; the next turn books it again.
+    }
     return result
   })
 
@@ -464,7 +573,30 @@ export const register: Register = (on, options) => {
   // /clear) starts the totals over; a reload keeps them.
   // A streaming event: the chunks pass through untouched, the totals move once the response is in.
   on('turn.step', async function* ($, e, next) {
+    // The request leaves now: the cache's clock starts here, not when the answer is in.
+    const at = await $.clock.now()
+    // A main-loop request means someone is at the session: a pending warning is moot.
+    if (e.agentId === undefined) {
+      try {
+        await cancelCacheWarn($)
+      } catch {
+        // A warning left booked is replaced under the same key at the end of the turn.
+      }
+    }
     const result = yield* next(e)
+    try {
+      const u = result.usage
+      // Subagents keep caches of their own; only the main loop's tells when closing is cheap.
+      if (u && e.agentId === undefined) {
+        const id = await sessionId($)
+        await update($, cacheMark, mark => {
+          const after = cacheMarkAfter(mark?.session === id ? mark : null, at, u)
+          return after && { ...after, session: id }
+        })
+      }
+    } catch {
+      // A missed mark only leaves the expiry estimate older; the turn is unaffected.
+    }
     try {
       const u = result.usage
       if (u) {
@@ -502,6 +634,7 @@ export const register: Register = (on, options) => {
       width: Math.max(20, e.props.bodyColumns),
       sections: await read($, sections),
       spend: await read($, spend),
+      cache: await paneCacheLine($),
       onRefresh: () => void refreshBusy($, 'summary'),
       onRecount: () => void refreshBusy($, 'full'),
       onToggle: key => void toggleSection($, key),
@@ -551,6 +684,7 @@ export const register: Register = (on, options) => {
             width: Math.max(20, Math.min(60, e.props.bodyColumns)),
             sections: await read($, sections),
             spend: await read($, spend),
+            cache: await paneCacheLine($),
             onRefresh: () => void refreshBusy($, 'summary'),
             onRecount: () => void refreshBusy($, 'full'),
             onToggle: key => void toggleSection($, key),

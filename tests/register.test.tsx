@@ -1,6 +1,6 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
-import { effectiveWindow, stepUsd, windowSourceName } from '../hooks/format'
+import { cacheLeadMinutes, cacheMarkAfter, clock, effectiveWindow, isCacheLive, isVersionAtLeast, stepUsd, windowSourceName } from '../hooks/format'
 
 const PANE = {
   plugin: 'context-meter',
@@ -81,7 +81,17 @@ const engine = (
   on: any,
   readings: number[],
   placed = true,
-  at: { now?: number; limits?: Limits; breakdown?: object; costUsd?: number; steps?: object[]; context?: object } = {},
+  at: {
+    now?: number
+    limits?: Limits
+    breakdown?: object
+    costUsd?: number
+    steps?: object[]
+    context?: object
+    surfaces?: string[]
+    // The test drives the clock itself (mock.clock) instead of a fixed time.
+    isClockMocked?: boolean
+  } = {},
 ) => {
   const steps = [...(at.steps ?? [])]
   on('turn.step', async function* (_: unknown, e: { turnId: string; index: number }) {
@@ -112,7 +122,18 @@ const engine = (
     return { value: undefined }
   })
   on('ui.close', () => undefined)
-  on('clock.now', () => ({ value: at.now ?? 0 }))
+  if (!at.isClockMocked) on('clock.now', () => ({ value: at.now ?? 0 }))
+  on('session.surfaces', () => ({ value: at.surfaces ?? ['desktop'] }))
+  const notes: { text: string; key?: string; delayMs?: number; untilBack?: boolean }[] = []
+  on('ui.notify', (_: unknown, e: { text: string; key?: string; delayMs?: number; untilBack?: boolean }) => {
+    notes.push(e)
+    return { value: { isSent: true, channel: 'client' } }
+  })
+  const cancels: string[] = []
+  on('ui.cancelNotify', (_: unknown, e: { key: string }) => {
+    cancels.push(e.key)
+    return { value: { isSent: true } }
+  })
   on('turn.complete', () => ({ text: '' }))
   on('ui.toast', (_: unknown, e: { text: string }) => {
     toasts.push(e.text)
@@ -124,7 +145,7 @@ const engine = (
     i += 1
     return { value: usage(p, at.limits, at.breakdown, at.costUsd, at.context) }
   })
-  return { calls, toasts, opened, statuses }
+  return { calls, toasts, opened, statuses, notes, cancels }
 }
 
 test('before any answer the pane says there is no data yet, on every surface', EN, async ($, on) => {
@@ -583,4 +604,228 @@ test("no origin line when the window is the model's own", EN, async ($, on) => {
 test('a source the mod does not know is shown as the engine names it', EN, async () => {
   expect(windowSourceName('model-default', 'es')).toBe('por defecto del modelo')
   expect(windowSourceName('something-new', 'en')).toBe('something-new')
+})
+
+// One request's cache figures: reads, writes and how the writes split by lifetime.
+const cacheUse = (read: number, write: number, w5m?: number, w1h?: number) => ({
+  cache_read_input_tokens: read,
+  cache_creation_input_tokens: write,
+  ...(w5m === undefined ? {} : { ephemeral_5m_input_tokens: w5m }),
+  ...(w1h === undefined ? {} : { ephemeral_1h_input_tokens: w1h }),
+})
+
+test('cache mark: the lifetime comes from the writes, a read keeps it, an unnamed write makes it unknown', EN, async () => {
+  expect(cacheMarkAfter(null, 1000, cacheUse(0, 5000, 0, 5000))).toEqual({ at: 1000, ttl: '1h' })
+  expect(cacheMarkAfter(null, 1000, cacheUse(0, 5000, 5000, 0))).toEqual({ at: 1000, ttl: '5m' })
+  // Both lifetimes written: the shorter one decides.
+  expect(cacheMarkAfter(null, 1000, cacheUse(0, 5000, 2000, 3000))).toEqual({ at: 1000, ttl: '5m' })
+  // A read alone refreshes the clock and keeps the last write's lifetime.
+  expect(cacheMarkAfter({ at: 1000, ttl: '1h' }, 9000, cacheUse(80_000, 0))).toEqual({ at: 9000, ttl: '1h' })
+  expect(cacheMarkAfter(null, 9000, cacheUse(80_000, 0))).toEqual({ at: 9000 })
+  // A write whose lifetime the provider does not name: unknown, so nothing is assumed.
+  expect(cacheMarkAfter({ at: 1000, ttl: '1h' }, 9000, cacheUse(0, 5000))).toEqual({ at: 9000 })
+  // No cache touched: the mark stands.
+  expect(cacheMarkAfter({ at: 1000, ttl: '1h' }, 9000, cacheUse(0, 0))).toEqual({ at: 1000, ttl: '1h' })
+  expect(cacheMarkAfter(null, 9000, cacheUse(0, 0))).toBeNull()
+})
+
+// A main-loop request that read 150k from the cache and wrote 10k for an hour.
+const HOUR_STEP = {
+  model: 'claude-opus-5-5',
+  input_tokens: 100,
+  output_tokens: 50,
+  cache_read_input_tokens: 150_000,
+  cache_creation_input_tokens: 10_000,
+  ephemeral_5m_input_tokens: 0,
+  ephemeral_1h_input_tokens: 10_000,
+}
+const FIVE_MIN_STEP = { ...HOUR_STEP, ephemeral_5m_input_tokens: 10_000, ephemeral_1h_input_tokens: 0 }
+const UNNAMED_STEP = { ...HOUR_STEP, ephemeral_5m_input_tokens: undefined, ephemeral_1h_input_tokens: undefined }
+
+const step = async ($: any, agentId?: string) => {
+  const stream = $.turn.step({ turnId: 't', index: 0, model: 'x', messageCount: 1, ...(agentId ? { agentId } : {}) })
+  for await (const _ of stream);
+  await stream.result
+}
+
+test('in the app the cache warning is booked 10 min before an hour-long cache expires, and only reaches someone away', EN, async ($, on) => {
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+
+  expect(notes.length).toBe(1)
+  expect(notes[0]?.delayMs).toBe(50 * 60_000)
+  expect(notes[0]?.untilBack).toBe(true)
+  expect(notes[0]?.key).toBe('cache-expiry')
+  expect(notes[0]?.text).toContain('about 10 min')
+  expect(notes[0]?.text).toContain('≈160k')
+})
+
+test('a new main-loop request takes the booked warning back, and the next turn books it again', EN, async ($, on) => {
+  const { notes, cancels } = engine(on, [80], true, { steps: [HOUR_STEP, HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  await step($)
+  expect(cancels).toEqual(['cache-expiry'])
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(2)
+})
+
+test('a subagent request neither sets nor clears the main cache warning', EN, async ($, on) => {
+  const { notes, cancels } = engine(on, [80], true, { steps: [HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($, 'agent-1')
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+  expect(cancels.length).toBe(0)
+})
+
+test('no warning when the lifetime is unknown, or the lead does not fit a five-minute cache', EN, async ($, on) => {
+  const { notes } = engine(on, [80], true, { steps: [UNNAMED_STEP, FIVE_MIN_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+})
+
+test('in the terminal the mod times the warning itself, and a new request stops the timer', { options: { language: 'es' } }, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP, HOUR_STEP], surfaces: ['terminal'], isClockMocked: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+  await clock.advance(49 * 60_000)
+  expect(notes.length).toBe(0)
+  await clock.advance(60_000)
+  expect(notes.length).toBe(1)
+  expect(notes[0]?.delayMs).toBeUndefined()
+  expect(notes[0]?.text).toContain('La caché caduca en unos 10 min')
+
+  // Back at the prompt: the next request stops a timer that has not fired.
+  await step($)
+  await $.turn.complete(TURN)
+  await step($)
+  await clock.advance(60 * 60_000)
+  expect(notes.length).toBe(1)
+})
+
+const hm = (ms: number) => clock(new Date(ms).toISOString())
+
+test('the pane says when the cache expires, or that its lifetime is unknown', { options: { language: 'es' } }, async ($, on) => {
+  const c = mock.clock(on, { now: 0 })
+  engine(on, [80], true, { steps: [HOUR_STEP, UNNAMED_STEP], isClockMocked: true })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  let ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: `Caché (1 h): caduca hacia las ${hm(3_600_000)}` })).toBeDefined()
+  await ui.unmount()
+
+  await c.advance(2 * 3_600_000)
+  ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: `Caché: caducó a las ${hm(3_600_000)}` })).toBeDefined()
+  await ui.unmount()
+
+  await step($)
+  await $.turn.complete(TURN)
+  ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /plazo desconocido, sin aviso/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('below Claude Code 2.1.332 the warning is off and the pane says what it needs', EN, async ($, on) => {
+  on('session.version', () => ({ value: { version: '2.1.323', base: '2.1.323', builtAt: '' } }))
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /needs Claude Code 2\.1\.332/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('cacheWarn off: no warning and no cache line', { options: { language: 'en', cacheWarn: false } }, async ($, on) => {
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /Cache/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('cacheWarnMinutes moves the warning: 5 min of lead books it at 55 min', { options: { language: 'en', cacheWarnMinutes: 5 } }, async ($, on) => {
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes[0]?.delayMs).toBe(55 * 60_000)
+  expect(notes[0]?.text).toContain('about 5 min')
+})
+
+test('cache options and versions: a lead outside 1-59 falls back to 10; versions compare by number', EN, async () => {
+  expect(cacheLeadMinutes(undefined)).toBe(10)
+  expect(cacheLeadMinutes(0)).toBe(10)
+  expect(cacheLeadMinutes(60)).toBe(10)
+  expect(cacheLeadMinutes('5')).toBe(10)
+  expect(cacheLeadMinutes(4.6)).toBe(5)
+  expect(isVersionAtLeast('2.1.340', '2.1.332')).toBe(true)
+  expect(isVersionAtLeast('2.1.332-dev', '2.1.332')).toBe(true)
+  expect(isVersionAtLeast('2.1.323', '2.1.332')).toBe(false)
+  expect(isVersionAtLeast('2.10.0', '2.1.332')).toBe(true)
+  expect(isVersionAtLeast('nightly', '2.1.332')).toBeUndefined()
+  expect(isVersionAtLeast(undefined, '2.1.332')).toBeUndefined()
+})
+
+test('in VS Code the mod times the warning itself: a delayed notification is booked only where the app is known to hold it', EN, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP], surfaces: ['vscode'], isClockMocked: true })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+  await clock.advance(50 * 60_000)
+  expect(notes.length).toBe(1)
+  expect(notes[0]?.delayMs).toBeUndefined()
+})
+
+test('a warning that comes due after the cache expired (the computer slept) is dropped', EN, async () => {
+  expect(isCacheLive({ at: 0, ttl: '1h' }, 50 * 60_000)).toBe(true)
+  expect(isCacheLive({ at: 0, ttl: '1h' }, 3 * 3_600_000)).toBe(false)
+  expect(isCacheLive({ at: 0 }, 1000)).toBe(false)
+  expect(isCacheLive(null, 1000)).toBe(false)
+})
+
+test('after a reload the warning is booked again from the kept mark, and the next request takes it back', EN, async ($, on) => {
+  const { notes, cancels } = engine(on, [80], true, { steps: [HOUR_STEP], now: 1000 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  // A reload runs session.start again with the mark kept in the session's state.
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // Whatever the old instance booked is taken back, then the warning is booked anew.
+  expect(cancels).toEqual(['cache-expiry'])
+  expect(notes.length).toBe(1)
+  await step($)
+  expect(cancels).toEqual(['cache-expiry', 'cache-expiry'])
+})
+
+test("after /clear the old conversation's cache mark is dropped: no warning about a cache nobody will reuse", EN, async ($, on) => {
+  let transcript = 'first'
+  on('session.id', () => ({ value: transcript }))
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP], now: 1000 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  transcript = 'second'
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(notes.length).toBe(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /Cache/ })).toBeUndefined()
+  await ui.unmount()
 })
