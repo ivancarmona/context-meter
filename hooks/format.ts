@@ -21,6 +21,10 @@ const STRINGS = {
     exact: 'exact',
     updated: 'updated',
     warn: (p: number) => `Context at ${p}%: consider /compact or a new session.`,
+    cacheExpires: (ttl: string, hm: string) => `Cache (${ttl}): expires around ${hm}`,
+    cacheExpired: (hm: string) => `Cache: expired at ${hm}`,
+    cacheUnknown: 'Cache: lifetime unknown, no warning',
+    cacheNeedsVersion: (min: string) => `The cache warning needs Claude Code ${min} or later`,
     cacheWarn: (min: number, tokens?: string) =>
       `The cache expires in about ${min} min${tokens ? ` (≈${tokens} tokens)` : ''}. If you are stopping, close the session now.`,
     opened: 'Context pane opened.',
@@ -63,6 +67,10 @@ const STRINGS = {
     exact: 'exacto',
     updated: 'actualizado',
     warn: (p: number) => `Contexto al ${p} %: valora /compact o una sesión nueva.`,
+    cacheExpires: (ttl: string, hm: string) => `Caché (${ttl}): caduca hacia las ${hm}`,
+    cacheExpired: (hm: string) => `Caché: caducó a las ${hm}`,
+    cacheUnknown: 'Caché: plazo desconocido, sin aviso',
+    cacheNeedsVersion: (min: string) => `El aviso de caché necesita Claude Code ${min} o posterior`,
     cacheWarn: (min: number, tokens?: string) =>
       `La caché caduca en unos ${min} min${tokens ? ` (≈${tokens} tokens)` : ''}. Si vas a parar, cierra la sesión ahora.`,
     opened: 'Panel de contexto abierto.',
@@ -456,4 +464,43 @@ export const cacheWarnDelay = (mark: CacheMark | null, now: number, leadMin: num
   if (leadMs >= ttlMs) return undefined
   const delay = mark.at + ttlMs - leadMs - now
   return delay > 0 ? delay : undefined
+}
+
+/** The first Claude Code that reports how long each cache write lives. */
+export const CACHE_MIN_VERSION = '2.1.332'
+
+/** Whether version `v` (`2.1.340`, maybe with a suffix) is `min` or later; undefined when it cannot be read. */
+export const isVersionAtLeast = (v: string | undefined, min: string): boolean | undefined => {
+  const parse = (x: string) => x.match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number)
+  const a = v === undefined ? undefined : parse(v)
+  const b = parse(min)
+  if (!a || !b) return undefined
+  for (let i = 0; i < 3; i += 1) {
+    const x = a[i] ?? 0
+    const y = b[i] ?? 0
+    if (x !== y) return x > y
+  }
+  return true
+}
+
+/** The `cacheWarnMinutes` option: a whole number of minutes from 1 to 59, 10 otherwise. */
+export const cacheLeadMinutes = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && Math.round(value) >= 1 && Math.round(value) <= 59
+    ? Math.round(value)
+    : 10
+
+/** The pane's cache line: when the main loop's cache expires, or why there is no warning. */
+export const cacheLine = (
+  mark: CacheMark | null,
+  now: number,
+  lang: Lang,
+  isSupported: boolean | undefined,
+): string | undefined => {
+  const t = strings(lang)
+  if (isSupported === false) return t.cacheNeedsVersion(CACHE_MIN_VERSION)
+  if (!mark) return undefined
+  if (!mark.ttl) return t.cacheUnknown
+  const expires = mark.at + CACHE_TTL_MS[mark.ttl]
+  const hm = clock(new Date(expires).toISOString())
+  return expires > now ? t.cacheExpires(mark.ttl === '1h' ? '1 h' : '5 min', hm) : t.cacheExpired(hm)
 }

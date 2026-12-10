@@ -37,6 +37,7 @@ Weekly: 12 % (resets Thu 15:00)
 
 - **Updates after every turn** with the session's own usage figures (the same source as the status line and `/context`). The per-turn reading is a local estimate and costs nothing.
 - **Measures against the window the session fills**: when the session compacts in a smaller window than the model's (for example 400K on a 1M model), the percentage, the `tokens/window` figure and the warning use that smaller window, and the pane says where it comes from.
+- **Cache expiry warning**: Claude Code tells you *after* a long pause that the next message will re-cache the whole context. context-meter warns *before*, 10 minutes ahead of the main session's cache expiring (one hour, or five minutes in overage), while closing is still cheap: a system notification held by the app, which it drops if you come back first, or the mod's own timer in the terminal. The pane shows when the cache expires. The lifetime is read from each request, so it is approximate, and with Claude Code before 2.1.332, which does not report it, the warning stays off.
 - **Exact recount** button: counts every category with the token-count API, as `/context` does. Runs only when pressed.
 - **Breakdown**: used categories (biggest first) and the loaded MCP servers, free space and autocompact reserve.
 - **Guidelines**: what the standing instructions cost, file by file. Every memory file (CLAUDE.md and the files it imports) grouped by origin (managed, user, project, local, auto memory), then the skill and agent listings. Hook output is not listed: it lands in Messages and the usage figures do not say which hook added it.
@@ -85,11 +86,13 @@ Set them in the config menu (`/config`) or under `pluginConfigs` in settings.
 | `currency` | `eur` | `eur` or `usd` for amounts |
 | `usdToEur` | `0.86` | Euros per US dollar, a fixed rate to update now and then |
 | `openPaneOnStart` | `false` | Open the detail pane when a session starts |
+| `cacheWarn` | `true` | Notify some minutes before the main session's prompt cache expires (needs Claude Code 2.1.332) |
+| `cacheWarnMinutes` | `10` | How many minutes before expiry to warn, 1 to 59 |
 | `placement` | `auto` | Where the summary goes: `auto` (prompt footer on terminal and desktop, band above the prompt elsewhere), `footer` or `above` |
 
 ## Requirements
 
-Claude Code 2.1.322 or later. Mods run on the hooks-module API, which is in early access and changes between releases: if a new version breaks the pane, run `claude plugin validate` on the folder and open an issue.
+Claude Code 2.1.322 or later; the cache expiry warning needs 2.1.332. Mods run on the hooks-module API, which is in early access and changes between releases: if a new version breaks the pane, run `claude plugin validate` on the folder and open an issue.
 
 ## Development
 

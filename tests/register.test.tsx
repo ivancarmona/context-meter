@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { cacheMarkAfter, effectiveWindow, stepUsd, windowSourceName } from '../hooks/format'
+import { cacheLeadMinutes, cacheMarkAfter, clock, effectiveWindow, isVersionAtLeast, stepUsd, windowSourceName } from '../hooks/format'
 
 const PANE = {
   plugin: 'context-meter',
@@ -655,11 +655,11 @@ test('in the app the cache warning is booked 10 min before an hour-long cache ex
   await $.turn.complete(TURN)
 
   expect(notes.length).toBe(1)
-  expect(notes[0].delayMs).toBe(50 * 60_000)
-  expect(notes[0].untilBack).toBe(true)
-  expect(notes[0].key).toBe('cache-expiry')
-  expect(notes[0].text).toContain('about 10 min')
-  expect(notes[0].text).toContain('≈160k')
+  expect(notes[0]?.delayMs).toBe(50 * 60_000)
+  expect(notes[0]?.untilBack).toBe(true)
+  expect(notes[0]?.key).toBe('cache-expiry')
+  expect(notes[0]?.text).toContain('about 10 min')
+  expect(notes[0]?.text).toContain('≈160k')
 })
 
 test('a new main-loop request takes the booked warning back, and the next turn books it again', EN, async ($, on) => {
@@ -703,8 +703,8 @@ test('in the terminal the mod times the warning itself, and a new request stops 
   expect(notes.length).toBe(0)
   await clock.advance(60_000)
   expect(notes.length).toBe(1)
-  expect(notes[0].delayMs).toBeUndefined()
-  expect(notes[0].text).toContain('La caché caduca en unos 10 min')
+  expect(notes[0]?.delayMs).toBeUndefined()
+  expect(notes[0]?.text).toContain('La caché caduca en unos 10 min')
 
   // Back at the prompt: the next request stops a timer that has not fired.
   await step($)
@@ -712,4 +712,74 @@ test('in the terminal the mod times the warning itself, and a new request stops 
   await step($)
   await clock.advance(60 * 60_000)
   expect(notes.length).toBe(1)
+})
+
+const hm = (ms: number) => clock(new Date(ms).toISOString())
+
+test('the pane says when the cache expires, or that its lifetime is unknown', { options: { language: 'es' } }, async ($, on) => {
+  const c = mock.clock(on, { now: 0 })
+  engine(on, [80], true, { steps: [HOUR_STEP, UNNAMED_STEP], isClockMocked: true })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  let ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: `Caché (1 h): caduca hacia las ${hm(3_600_000)}` })).toBeDefined()
+  await ui.unmount()
+
+  await c.advance(2 * 3_600_000)
+  ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: `Caché: caducó a las ${hm(3_600_000)}` })).toBeDefined()
+  await ui.unmount()
+
+  await step($)
+  await $.turn.complete(TURN)
+  ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /plazo desconocido, sin aviso/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('below Claude Code 2.1.332 the warning is off and the pane says what it needs', EN, async ($, on) => {
+  on('session.version', () => ({ value: { version: '2.1.323', base: '2.1.323', builtAt: '' } }))
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /needs Claude Code 2\.1\.332/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('cacheWarn off: no warning and no cache line', { options: { language: 'en', cacheWarn: false } }, async ($, on) => {
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /Cache/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('cacheWarnMinutes moves the warning: 5 min of lead books it at 55 min', { options: { language: 'en', cacheWarnMinutes: 5 } }, async ($, on) => {
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP] })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes[0]?.delayMs).toBe(55 * 60_000)
+  expect(notes[0]?.text).toContain('about 5 min')
+})
+
+test('cache options and versions: a lead outside 1-59 falls back to 10; versions compare by number', EN, async () => {
+  expect(cacheLeadMinutes(undefined)).toBe(10)
+  expect(cacheLeadMinutes(0)).toBe(10)
+  expect(cacheLeadMinutes(60)).toBe(10)
+  expect(cacheLeadMinutes('5')).toBe(10)
+  expect(cacheLeadMinutes(4.6)).toBe(5)
+  expect(isVersionAtLeast('2.1.340', '2.1.332')).toBe(true)
+  expect(isVersionAtLeast('2.1.332-dev', '2.1.332')).toBe(true)
+  expect(isVersionAtLeast('2.1.323', '2.1.332')).toBe(false)
+  expect(isVersionAtLeast('2.10.0', '2.1.332')).toBe(true)
+  expect(isVersionAtLeast('nightly', '2.1.332')).toBeUndefined()
+  expect(isVersionAtLeast(undefined, '2.1.332')).toBeUndefined()
 })

@@ -1,6 +1,6 @@
 {
   "name": "context-meter",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "A live pane beside the chat showing how full the context window is and what fills it.",
   "author": { "name": "Iván", "url": "https://github.com/ivancarmona" },
   "homepage": "https://github.com/ivancarmona/context-meter",
@@ -55,6 +55,18 @@
       "title": "USD to EUR rate",
       "description": "Euros per US dollar, for amounts shown in euros. A fixed rate: update it now and then.",
       "default": 0.86
+    },
+    "cacheWarn": {
+      "type": "boolean",
+      "title": "Cache expiry warning",
+      "description": "A system notification some minutes before the main session's prompt cache expires, while closing is still cheap. Needs Claude Code 2.1.332 or later.",
+      "default": true
+    },
+    "cacheWarnMinutes": {
+      "type": "number",
+      "title": "Cache warning lead (minutes)",
+      "description": "How many minutes before the cache expires to warn, from 1 to 59. With a five-minute cache a lead of 5 or more gives no warning.",
+      "default": 10
     },
     "placement": {
       "type": "string",

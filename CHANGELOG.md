@@ -2,6 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/): before 1.0, a minor bump for new features or changed behaviour, a patch bump for fixes.
 
+## 0.3.0 — 2026-12-10
+
+### Added
+
+- Cache expiry warning: a system notification some minutes before the main session's prompt cache expires (10 by default), while closing is still cheap. In the desktop app and VS Code the app holds it and drops it if you come back first; in the terminal the mod times it. A new request takes it back. It says nothing when the lifetime is unknown or the lead does not fit a five-minute cache. Subagents' caches are left out.
+- The pane shows when the main session's cache expires (`Cache (1 h): expires around 23:40`), or why there is no warning.
+- Options `cacheWarn` (on by default) and `cacheWarnMinutes` (10).
+
+### Changed
+
+- The cache expiry warning needs Claude Code 2.1.332, which reports each cache write's lifetime; on an older engine it stays off and the pane says so. The rest of the mod still runs on 2.1.322.
+
 ## 0.2.2 — 2026-12-10
 
 ### Fixed

@@ -10,11 +10,15 @@ import {
   modelShort,
   money,
   byOrigin,
+  cacheLeadMinutes,
+  cacheLine,
   cacheMarkAfter,
   cacheWarnDelay,
   categoryName,
   clock,
   effectiveWindow,
+  isVersionAtLeast,
+  CACHE_MIN_VERSION,
   kTokens,
   levelColor,
   limitName,
@@ -60,6 +64,8 @@ let cacheTimer: { cancel: () => void } | undefined
 let isCacheBooked = false
 let isCacheWarnOn = true
 let cacheWarnMinutes = 10
+// Whether the engine reports cache lifetimes: false below 2.1.332, undefined when its version cannot be read.
+let isCacheSupported: boolean | undefined
 
 // Takes back whatever warning is pending: the person is at the session again.
 async function cancelCacheWarn($: EngineInterface): Promise<void> {
@@ -77,7 +83,7 @@ async function cancelCacheWarn($: EngineInterface): Promise<void> {
 // Books the warning for `cacheWarnMinutes` before the main loop's cache expires.
 async function scheduleCacheWarn($: EngineInterface): Promise<void> {
   await cancelCacheWarn($)
-  if (!isCacheWarnOn) return
+  if (!isCacheWarnOn || isCacheSupported === false) return
   const delay = cacheWarnDelay(await read($, cacheMark), await $.clock.now(), cacheWarnMinutes)
   if (delay === undefined) return
   const surfaces = await $.session.surfaces()
@@ -94,6 +100,13 @@ async function scheduleCacheWarn($: EngineInterface): Promise<void> {
   }
   const sent = await $.ui.notify(text, { key: CACHE_KEY, delayMs: delay, untilBack: true })
   isCacheBooked = sent.isSent
+}
+
+// The pane's cache line; the clock is read only when there is a mark to time.
+async function paneCacheLine($: EngineInterface): Promise<string | undefined> {
+  if (!isCacheWarnOn) return undefined
+  const mark = await read($, cacheMark)
+  return cacheLine(mark, mark ? await $.clock.now() : 0, lang, isCacheSupported)
 }
 
 // Sections open until folded; every other section starts folded.
@@ -114,6 +127,8 @@ type Shown = {
   width: number
   sections: Record<string, boolean>
   spend: Spend
+  // The pane's cache line, already worded; absent when there is nothing to say.
+  cache?: string
   onRefresh: () => void
   onRecount: () => void
   onToggle: (key: string) => void
@@ -403,6 +418,7 @@ function detailView(els: Els, s: Snapshot | null, o: Shown) {
       )}
       {guidelines(els, s, rows)}
       {isApi && byModel(els, s, o.spend, rows)}
+      {o.cache !== undefined && <Text dimColor>{o.cache}</Text>}
       {o.showRateLimits && limits.length > 0 && (
         <Box flexDirection="column">
           <Text bold>{t.limits}</Text>
@@ -425,6 +441,8 @@ function detailView(els: Els, s: Snapshot | null, o: Shown) {
 
 export const register: Register = (on, options) => {
   warnPercent = typeof options.warnPercent === 'number' ? options.warnPercent : 80
+  isCacheWarnOn = options.cacheWarn !== false
+  cacheWarnMinutes = cacheLeadMinutes(options.cacheWarnMinutes)
   lang = pickLang(options.language, undefined, systemLocale())
   const showCost = options.showCost === true
   const showRateLimits = options.showRateLimits !== false
@@ -484,6 +502,12 @@ export const register: Register = (on, options) => {
       configured = undefined
     }
     lang = pickLang(options.language, configured, systemLocale())
+    try {
+      isCacheSupported = isVersionAtLeast((await $.session.version()).version, CACHE_MIN_VERSION)
+    } catch {
+      // An engine without $.session.version: the cache figures themselves decide.
+      isCacheSupported = undefined
+    }
     await $.command.register({ name: COMMAND, description: 'Open or close the context-meter detail pane' })
     // Clears the status line an earlier version left pinned.
     $.ui.status(undefined)
@@ -575,6 +599,7 @@ export const register: Register = (on, options) => {
       width: Math.max(20, e.props.bodyColumns),
       sections: await read($, sections),
       spend: await read($, spend),
+      cache: await paneCacheLine($),
       onRefresh: () => void refreshBusy($, 'summary'),
       onRecount: () => void refreshBusy($, 'full'),
       onToggle: key => void toggleSection($, key),
@@ -624,6 +649,7 @@ export const register: Register = (on, options) => {
             width: Math.max(20, Math.min(60, e.props.bodyColumns)),
             sections: await read($, sections),
             spend: await read($, spend),
+      cache: await paneCacheLine($),
             onRefresh: () => void refreshBusy($, 'summary'),
             onRecount: () => void refreshBusy($, 'full'),
             onToggle: key => void toggleSection($, key),
