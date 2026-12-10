@@ -8,6 +8,7 @@ const STRINGS = {
     free: 'Free',
     buffer: 'Autocompact reserve',
     autoCompactAt: 'Autocompact at',
+    modelWindow: (w: string, m: string) => `Window ${w} of the model's ${m}`,
     limits: 'Plan limits',
     five_hour: '5 h',
     seven_day: 'Weekly',
@@ -47,6 +48,7 @@ const STRINGS = {
     free: 'Libre',
     buffer: 'Reserva autocompactación',
     autoCompactAt: 'Autocompacta a',
+    modelWindow: (w: string, m: string) => `Ventana ${w} de ${m} del modelo`,
     limits: 'Límites del plan',
     five_hour: '5 h',
     seven_day: 'Semanal',
@@ -339,6 +341,14 @@ export const effectiveWindow = (
     source: b?.autocompactSource,
   }
 }
+
+const WINDOW_SOURCE: Record<Lang, Record<string, string>> = {
+  en: { settings: 'settings', env: 'environment variable', clientdata: 'the app', experiment: 'experiment', auto: 'automatic' },
+  es: { settings: 'ajustes', env: 'variable de entorno', clientdata: 'la app', experiment: 'experimento', auto: 'automática' },
+}
+
+/** Where a smaller compaction window came from, in the pane's language; an unknown source as the engine names it. */
+export const windowSourceName = (source: string, lang: Lang): string => WINDOW_SOURCE[lang][source] ?? source
 
 export const warnStep = (
   percent: number | undefined,

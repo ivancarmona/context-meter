@@ -543,3 +543,39 @@ test('effective window: the smaller compaction window wins; without a breakdown,
   })
   expect(effectiveWindow(ctx, { rawMaxTokens: 0 })).toEqual({ window: 1_000_000, tokens: 170_000, percent: 17 })
 })
+
+test('the warning toasts on the effective percentage: 43 % of 400k crosses a 40 % threshold', { options: { language: 'en', warnPercent: 40 } }, async ($, on) => {
+  const { toasts } = engine(on, [17], true, LOWERED)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete(TURN)
+
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toContain('43%')
+})
+
+test('the pane says where a smaller window comes from, and says nothing when they match', { options: { language: 'es' } }, async ($, on) => {
+  engine(on, [17], true, LOWERED)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete(TURN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /Ventana 400k de 1\.0M del modelo/ }))?.text).toContain('(ajustes)')
+  await ui.unmount()
+})
+
+test('in English the origin line names the source, and an unknown source is shown as given', EN, async ($, on) => {
+  engine(on, [17], true, { ...LOWERED, breakdown: { ...LOWERED.breakdown, autocompactSource: 'clientdata' } })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete(TURN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /Window 400k of the model's 1\.0M/ }))?.text).toContain('(the app)')
+  await ui.unmount()
+})
+
+test("no origin line when the window is the model's own", EN, async ($, on) => {
+  engine(on, [58])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete(TURN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /of the model's/ })).toBeUndefined()
+  await ui.unmount()
+})
