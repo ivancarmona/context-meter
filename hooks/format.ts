@@ -21,6 +21,8 @@ const STRINGS = {
     exact: 'exact',
     updated: 'updated',
     warn: (p: number) => `Context at ${p}%: consider /compact or a new session.`,
+    cacheWarn: (min: number, tokens?: string) =>
+      `The cache expires in about ${min} min${tokens ? ` (≈${tokens} tokens)` : ''}. If you are stopping, close the session now.`,
     opened: 'Context pane opened.',
     failed: 'Could not read the context usage.',
     band: 'Context',
@@ -61,6 +63,8 @@ const STRINGS = {
     exact: 'exacto',
     updated: 'actualizado',
     warn: (p: number) => `Contexto al ${p} %: valora /compact o una sesión nueva.`,
+    cacheWarn: (min: number, tokens?: string) =>
+      `La caché caduca en unos ${min} min${tokens ? ` (≈${tokens} tokens)` : ''}. Si vas a parar, cierra la sesión ahora.`,
     opened: 'Panel de contexto abierto.',
     failed: 'No se pudo leer el uso de contexto.',
     band: 'Contexto',
@@ -437,4 +441,19 @@ export const cacheMarkAfter = (prev: CacheMark | null, at: number, u: CacheUse):
   if (u.cache_creation_input_tokens > 0) return { at }
   if (u.cache_read_input_tokens > 0) return prev?.ttl ? { at, ttl: prev.ttl } : { at }
   return prev
+}
+
+/**
+ * How long from `now` until the warning `leadMin` minutes before the cache
+ * expires; undefined when there is nothing to warn of: no mark, an unknown
+ * lifetime, a lead that does not fit inside it, or a warning time already past
+ * (whoever just finished a turn is at the screen).
+ */
+export const cacheWarnDelay = (mark: CacheMark | null, now: number, leadMin: number): number | undefined => {
+  if (!mark?.ttl) return undefined
+  const ttlMs = CACHE_TTL_MS[mark.ttl]
+  const leadMs = leadMin * 60_000
+  if (leadMs >= ttlMs) return undefined
+  const delay = mark.at + ttlMs - leadMs - now
+  return delay > 0 ? delay : undefined
 }
