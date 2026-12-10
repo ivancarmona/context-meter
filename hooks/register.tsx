@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, Register } from 'claude-code'
 
-import type { Detail, Lang, Snapshot, Spend } from '../types'
+import type { CacheMark, Detail, Lang, Snapshot, Spend } from '../types'
 import type { Billing, Currency } from './format'
 import {
   addStep,
@@ -10,6 +10,7 @@ import {
   modelShort,
   money,
   byOrigin,
+  cacheMarkAfter,
   categoryName,
   clock,
   effectiveWindow,
@@ -46,6 +47,10 @@ const sections = atom({ plugin: 'context-meter', key: 'sections' } as const, {} 
 const spend = atom({ plugin: 'context-meter', key: 'spend' } as const, { startedAt: null, models: {} } as Spend, {
   shape: 'spend-1',
 })
+
+// The main loop's last request and its cache lifetime, to tell when the cache expires.
+// Kept across a reload, like the spend totals.
+const cacheMark = atom({ plugin: 'context-meter', key: 'cache' } as const, null as CacheMark | null, { shape: 'cache-1' })
 
 // Sections open until folded; every other section starts folded.
 const DEFAULT_OPEN: Record<string, boolean> = { guide: true, spend: true }
@@ -464,7 +469,18 @@ export const register: Register = (on, options) => {
   // /clear) starts the totals over; a reload keeps them.
   // A streaming event: the chunks pass through untouched, the totals move once the response is in.
   on('turn.step', async function* ($, e, next) {
+    // The request leaves now: the cache's clock starts here, not when the answer is in.
+    const at = await $.clock.now()
     const result = yield* next(e)
+    try {
+      const u = result.usage
+      // Subagents keep caches of their own; only the main loop's tells when closing is cheap.
+      if (u && e.agentId === undefined) {
+        await update($, cacheMark, mark => cacheMarkAfter(mark, at, u))
+      }
+    } catch {
+      // A missed mark only leaves the expiry estimate older; the turn is unaffected.
+    }
     try {
       const u = result.usage
       if (u) {

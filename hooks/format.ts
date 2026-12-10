@@ -1,4 +1,4 @@
-import type { Category, Lang, MemoryRow, ModelSpend, Row } from '../types'
+import type { CacheMark, CacheTtl, Category, Lang, MemoryRow, ModelSpend, Row } from '../types'
 
 const STRINGS = {
   en: {
@@ -409,4 +409,32 @@ export const resetTime = (iso: string | undefined, now: number, lang: Lang): str
   const d = new Date(iso as string)
   if (d.getTime() - now < 24 * 60 * 60 * 1000) return hm
   return `${WEEKDAYS[lang][d.getDay()]} ${hm}`
+}
+
+/** A cache write's lifetime in milliseconds. */
+export const CACHE_TTL_MS: Record<CacheTtl, number> = { '5m': 300_000, '1h': 3_600_000 }
+
+/** A request's cache figures, as `turn.step` reports them; the lifetime split is absent where nothing names it. */
+export type CacheUse = {
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+  ephemeral_5m_input_tokens?: number
+  ephemeral_1h_input_tokens?: number
+}
+
+/**
+ * The main loop's cache mark after one request that left at `at`. A write sets
+ * the lifetime (the shorter when both were written); a write that names none
+ * makes it unknown rather than guessed; a read alone keeps the last write's
+ * lifetime and restarts its clock; a request that touched no cache leaves the
+ * mark as it was.
+ */
+export const cacheMarkAfter = (prev: CacheMark | null, at: number, u: CacheUse): CacheMark | null => {
+  const w5m = u.ephemeral_5m_input_tokens ?? 0
+  const w1h = u.ephemeral_1h_input_tokens ?? 0
+  if (w5m > 0) return { at, ttl: '5m' }
+  if (w1h > 0) return { at, ttl: '1h' }
+  if (u.cache_creation_input_tokens > 0) return { at }
+  if (u.cache_read_input_tokens > 0) return prev?.ttl ? { at, ttl: prev.ttl } : { at }
+  return prev
 }
