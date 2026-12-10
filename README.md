@@ -36,6 +36,7 @@ Weekly: 12 % (resets Thu 15:00)
 ## What it does
 
 - **Updates after every turn** with the session's own usage figures (the same source as the status line and `/context`). The per-turn reading is a local estimate and costs nothing.
+- **Measures against the window the session fills**: when the session compacts in a smaller window than the model's (for example 400K on a 1M model), the percentage, the `tokens/window` figure and the warning use that smaller window, and the pane says where it comes from.
 - **Exact recount** button: counts every category with the token-count API, as `/context` does. Runs only when pressed.
 - **Breakdown**: used categories (biggest first) and the loaded MCP servers, free space and autocompact reserve.
 - **Guidelines**: what the standing instructions cost, file by file. Every memory file (CLAUDE.md and the files it imports) grouped by origin (managed, user, project, local, auto memory), then the skill and agent listings. Hook output is not listed: it lands in Messages and the usage figures do not say which hook added it.

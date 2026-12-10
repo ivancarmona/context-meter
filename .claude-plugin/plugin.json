@@ -1,6 +1,6 @@
 {
   "name": "context-meter",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "A live pane beside the chat showing how full the context window is and what fills it.",
   "author": { "name": "Iván", "url": "https://github.com/ivancarmona" },
   "homepage": "https://github.com/ivancarmona/context-meter",

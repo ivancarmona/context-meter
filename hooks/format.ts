@@ -8,6 +8,7 @@ const STRINGS = {
     free: 'Free',
     buffer: 'Autocompact reserve',
     autoCompactAt: 'Autocompact at',
+    modelWindow: (w: string, m: string) => `Window ${w} of the model's ${m}`,
     limits: 'Plan limits',
     five_hour: '5 h',
     seven_day: 'Weekly',
@@ -47,6 +48,7 @@ const STRINGS = {
     free: 'Libre',
     buffer: 'Reserva autocompactación',
     autoCompactAt: 'Autocompacta a',
+    modelWindow: (w: string, m: string) => `Ventana ${w} de ${m} del modelo`,
     limits: 'Límites del plan',
     five_hour: '5 h',
     seven_day: 'Semanal',
@@ -310,6 +312,44 @@ export const billingOf = (option: unknown, limits: { kind: string }[], hasRespon
 }
 
 /** Whether a reading should raise the warning, and the armed flag after it. */
+/** The context reading the summary is measured on: the model's window and the last response's exact tokens. */
+export type WindowReading = { window: number; tokens?: number; percent?: number }
+
+/** What the breakdown adds: the window the session compacts at, and where that figure came from. */
+export type CompactWindow = { rawMaxTokens?: number; autocompactSource?: string; totalTokens?: number; percentage?: number }
+
+/**
+ * The window the session actually fills: the compaction window when it is
+ * smaller than the model's (the "lower the window to 400K" setting), the
+ * model's otherwise. Tokens stay the exact count of the last response; only
+ * the denominator moves, so the percentage is recomputed against it.
+ */
+export const effectiveWindow = (
+  ctx: WindowReading,
+  b: CompactWindow | undefined,
+): { window: number; tokens?: number; percent?: number; modelWindow?: number; source?: string } => {
+  const tokens = ctx.tokens ?? b?.totalTokens
+  const compact = b?.rawMaxTokens
+  if (compact === undefined || compact <= 0 || compact >= ctx.window) {
+    return { window: ctx.window, tokens, percent: ctx.percent ?? b?.percentage }
+  }
+  return {
+    window: compact,
+    tokens,
+    percent: tokens === undefined ? b?.percentage : (tokens / compact) * 100,
+    modelWindow: ctx.window,
+    source: b?.autocompactSource,
+  }
+}
+
+const WINDOW_SOURCE: Record<Lang, Record<string, string>> = {
+  en: { settings: 'settings', env: 'environment variable', clientdata: 'the app', experiment: 'experiment', auto: 'automatic' },
+  es: { settings: 'ajustes', env: 'variable de entorno', clientdata: 'la app', experiment: 'experimento', auto: 'automática' },
+}
+
+/** Where a smaller compaction window came from, in the pane's language; an unknown source as the engine names it. */
+export const windowSourceName = (source: string, lang: Lang): string => WINDOW_SOURCE[lang][source] ?? source
+
 export const warnStep = (
   percent: number | undefined,
   warn: number,
