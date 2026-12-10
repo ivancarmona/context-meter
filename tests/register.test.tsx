@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { effectiveWindow, stepUsd } from '../hooks/format'
+import { effectiveWindow, stepUsd, windowSourceName } from '../hooks/format'
 
 const PANE = {
   plugin: 'context-meter',
@@ -553,7 +553,7 @@ test('the warning toasts on the effective percentage: 43 % of 400k crosses a 40 
   expect(toasts[0]).toContain('43%')
 })
 
-test('the pane says where a smaller window comes from, and says nothing when they match', { options: { language: 'es' } }, async ($, on) => {
+test('the pane says where a smaller window comes from', { options: { language: 'es' } }, async ($, on) => {
   engine(on, [17], true, LOWERED)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.turn.complete(TURN)
@@ -562,12 +562,12 @@ test('the pane says where a smaller window comes from, and says nothing when the
   await ui.unmount()
 })
 
-test('in English the origin line names the source, and an unknown source is shown as given', EN, async ($, on) => {
+test('in English the origin line names the source: clientdata is the account', EN, async ($, on) => {
   engine(on, [17], true, { ...LOWERED, breakdown: { ...LOWERED.breakdown, autocompactSource: 'clientdata' } })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.turn.complete(TURN)
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await ui.find({ type: 'Text', text: /Window 400k of the model's 1\.0M/ }))?.text).toContain('(the app)')
+  expect((await ui.find({ type: 'Text', text: /Window 400k of the model's 1\.0M/ }))?.text).toContain('(account)')
   await ui.unmount()
 })
 
@@ -578,4 +578,9 @@ test("no origin line when the window is the model's own", EN, async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await ui.find({ type: 'Text', text: /of the model's/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('a source the mod does not know is shown as the engine names it', EN, async () => {
+  expect(windowSourceName('model-default', 'es')).toBe('por defecto del modelo')
+  expect(windowSourceName('something-new', 'en')).toBe('something-new')
 })

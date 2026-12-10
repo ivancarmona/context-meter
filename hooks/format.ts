@@ -343,8 +343,25 @@ export const effectiveWindow = (
 }
 
 const WINDOW_SOURCE: Record<Lang, Record<string, string>> = {
-  en: { settings: 'settings', env: 'environment variable', clientdata: 'the app', experiment: 'experiment', auto: 'automatic' },
-  es: { settings: 'ajustes', env: 'variable de entorno', clientdata: 'la app', experiment: 'experimento', auto: 'automática' },
+  // The engine's ContextWindowSource: who set the compaction window (`clientdata` is the account).
+  en: {
+    settings: 'settings',
+    env: 'environment variable',
+    clientdata: 'account',
+    experiment: 'experiment',
+    'model-default': 'model default',
+    'unknown-model': 'unknown model',
+    auto: 'model limit',
+  },
+  es: {
+    settings: 'ajustes',
+    env: 'variable de entorno',
+    clientdata: 'cuenta',
+    experiment: 'experimento',
+    'model-default': 'por defecto del modelo',
+    'unknown-model': 'modelo desconocido',
+    auto: 'límite del modelo',
+  },
 }
 
 /** Where a smaller compaction window came from, in the pane's language; an unknown source as the engine names it. */
