@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- Cache expiry warning: a system notification some minutes before the main session's prompt cache expires (10 by default), while closing is still cheap. In the desktop app and VS Code the app holds it and drops it if you come back first; in the terminal the mod times it. A new request takes it back. It says nothing when the lifetime is unknown or the lead does not fit a five-minute cache. Subagents' caches are left out.
+- Cache expiry warning: a system notification some minutes before the main session's prompt cache expires (10 by default), while closing is still cheap. In the desktop and mobile apps the app holds it and drops it if you come back first; in the terminal and VS Code the mod times it, and drops it if it comes due after the cache expired (the computer slept). A new request takes it back; a reload books it again; a /clear forgets the old conversation's cache. It says nothing when the lifetime is unknown or the lead does not fit a five-minute cache. Subagents' caches are left out.
 - The pane shows when the main session's cache expires (`Cache (1 h): expires around 23:40`), or why there is no warning.
 - Options `cacheWarn` (on by default) and `cacheWarnMinutes` (10).
 

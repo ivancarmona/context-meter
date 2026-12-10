@@ -504,3 +504,7 @@ export const cacheLine = (
   const hm = clock(new Date(expires).toISOString())
   return expires > now ? t.cacheExpires(mark.ttl === '1h' ? '1 h' : '5 min', hm) : t.cacheExpired(hm)
 }
+
+/** Whether the mark's cache is still alive at `now`: a warning timed for it must not speak of a cache already gone. */
+export const isCacheLive = (mark: CacheMark | null, now: number): boolean =>
+  mark?.ttl !== undefined && now < mark.at + CACHE_TTL_MS[mark.ttl]

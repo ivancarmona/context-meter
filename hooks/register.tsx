@@ -17,6 +17,7 @@ import {
   categoryName,
   clock,
   effectiveWindow,
+  isCacheLive,
   isVersionAtLeast,
   CACHE_MIN_VERSION,
   kTokens,
@@ -91,15 +92,30 @@ async function scheduleCacheWarn($: EngineInterface): Promise<void> {
   if (surfaces.length === 0) return
   const s = await read($, snapshot)
   const text = strings(lang).cacheWarn(cacheWarnMinutes, s?.tokens === undefined ? undefined : kTokens(s.tokens))
-  if (surfaces.includes('terminal')) {
+  // Only the desktop and mobile apps are known to hold a delayed notification; a
+  // terminal raises it at once, and the editor is not known to wait. There the
+  // mod times it itself, and drops it if it comes due late (the computer slept).
+  if (!surfaces.every(x => x === 'desktop' || x === 'mobile')) {
     cacheTimer = $.clock.after(delay, () => {
       cacheTimer = undefined
-      void $.ui.notify(text).catch(() => undefined)
+      void (async () => {
+        if (!isCacheLive(await read($, cacheMark), await $.clock.now())) return
+        await $.ui.notify(text)
+      })().catch(() => undefined)
     })
     return
   }
   const sent = await $.ui.notify(text, { key: CACHE_KEY, delayMs: delay, untilBack: true })
   isCacheBooked = sent.isSent
+}
+
+// The transcript's id, which /clear changes; undefined where the engine cannot say.
+async function sessionId($: EngineInterface): Promise<string | undefined> {
+  try {
+    return await $.session.id()
+  } catch {
+    return undefined
+  }
 }
 
 // The pane's cache line; the clock is read only when there is a mark to time.
@@ -519,6 +535,21 @@ export const register: Register = (on, options) => {
       await update($, isOpen, () => up)
     }
     void refresh($, 'summary')
+    // After a reload the timer and the booking flag are gone, the session's mark is
+    // not: take back any booking still held and book the warning again from the mark.
+    // A fresh session has no mark, and nothing to take back.
+    try {
+      // A new conversation (/clear) has another transcript: the old mark speaks of a
+      // cache nobody will reuse.
+      const id = await sessionId($)
+      if ((await read($, cacheMark))?.session !== id) await update($, cacheMark, () => null)
+      if ((await read($, cacheMark)) !== null) {
+        isCacheBooked = true
+        await scheduleCacheWarn($)
+      }
+    } catch {
+      // The next turn books it again.
+    }
     return result
   })
 
@@ -557,7 +588,11 @@ export const register: Register = (on, options) => {
       const u = result.usage
       // Subagents keep caches of their own; only the main loop's tells when closing is cheap.
       if (u && e.agentId === undefined) {
-        await update($, cacheMark, mark => cacheMarkAfter(mark, at, u))
+        const id = await sessionId($)
+        await update($, cacheMark, mark => {
+          const after = cacheMarkAfter(mark?.session === id ? mark : null, at, u)
+          return after && { ...after, session: id }
+        })
       }
     } catch {
       // A missed mark only leaves the expiry estimate older; the turn is unaffected.
@@ -649,7 +684,7 @@ export const register: Register = (on, options) => {
             width: Math.max(20, Math.min(60, e.props.bodyColumns)),
             sections: await read($, sections),
             spend: await read($, spend),
-      cache: await paneCacheLine($),
+            cache: await paneCacheLine($),
             onRefresh: () => void refreshBusy($, 'summary'),
             onRecount: () => void refreshBusy($, 'full'),
             onToggle: key => void toggleSection($, key),

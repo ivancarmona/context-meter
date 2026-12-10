@@ -33,7 +33,12 @@ export type CacheTtl = '5m' | '1h'
  * its cache lives. No `ttl` when the lifetime is unknown (a write the provider
  * did not name, or reads before any write was seen).
  */
-export type CacheMark = { at: number; ttl?: CacheTtl }
+export type CacheMark = {
+  at: number
+  ttl?: CacheTtl
+  /** The transcript the mark belongs to, so a /clear does not inherit it. */
+  session?: string
+}
 
 /** One reading of the context window, as the pane draws it. */
 export type Snapshot = {
