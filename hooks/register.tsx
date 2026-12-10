@@ -11,6 +11,7 @@ import {
   money,
   byOrigin,
   cacheMarkAfter,
+  cacheWarnDelay,
   categoryName,
   clock,
   effectiveWindow,
@@ -51,6 +52,49 @@ const spend = atom({ plugin: 'context-meter', key: 'spend' } as const, { started
 // The main loop's last request and its cache lifetime, to tell when the cache expires.
 // Kept across a reload, like the spend totals.
 const cacheMark = atom({ plugin: 'context-meter', key: 'cache' } as const, null as CacheMark | null, { shape: 'cache-1' })
+
+// The cache warning: one booked notification in an app (held by the app, under a
+// fixed key) or the mod's own timer in a terminal, where a delayed one fires at once.
+const CACHE_KEY = 'cache-expiry'
+let cacheTimer: { cancel: () => void } | undefined
+let isCacheBooked = false
+let isCacheWarnOn = true
+let cacheWarnMinutes = 10
+
+// Takes back whatever warning is pending: the person is at the session again.
+async function cancelCacheWarn($: EngineInterface): Promise<void> {
+  cacheTimer?.cancel()
+  cacheTimer = undefined
+  if (!isCacheBooked) return
+  isCacheBooked = false
+  try {
+    await $.ui.cancelNotify(CACHE_KEY)
+  } catch {
+    // A booking the host no longer holds has nothing to take back.
+  }
+}
+
+// Books the warning for `cacheWarnMinutes` before the main loop's cache expires.
+async function scheduleCacheWarn($: EngineInterface): Promise<void> {
+  await cancelCacheWarn($)
+  if (!isCacheWarnOn) return
+  const delay = cacheWarnDelay(await read($, cacheMark), await $.clock.now(), cacheWarnMinutes)
+  if (delay === undefined) return
+  const surfaces = await $.session.surfaces()
+  // A -p run draws nowhere: nobody to warn.
+  if (surfaces.length === 0) return
+  const s = await read($, snapshot)
+  const text = strings(lang).cacheWarn(cacheWarnMinutes, s?.tokens === undefined ? undefined : kTokens(s.tokens))
+  if (surfaces.includes('terminal')) {
+    cacheTimer = $.clock.after(delay, () => {
+      cacheTimer = undefined
+      void $.ui.notify(text).catch(() => undefined)
+    })
+    return
+  }
+  const sent = await $.ui.notify(text, { key: CACHE_KEY, delayMs: delay, untilBack: true })
+  isCacheBooked = sent.isSent
+}
 
 // Sections open until folded; every other section starts folded.
 const DEFAULT_OPEN: Record<string, boolean> = { guide: true, spend: true }
@@ -461,6 +505,11 @@ export const register: Register = (on, options) => {
     } catch {
       // A failed reading leaves the last snapshot on screen; the turn is unaffected.
     }
+    try {
+      await scheduleCacheWarn($)
+    } catch {
+      // No warning this time; the next turn books it again.
+    }
     return result
   })
 
@@ -471,6 +520,14 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     // The request leaves now: the cache's clock starts here, not when the answer is in.
     const at = await $.clock.now()
+    // A main-loop request means someone is at the session: a pending warning is moot.
+    if (e.agentId === undefined) {
+      try {
+        await cancelCacheWarn($)
+      } catch {
+        // A warning left booked is replaced under the same key at the end of the turn.
+      }
+    }
     const result = yield* next(e)
     try {
       const u = result.usage
