@@ -310,6 +310,36 @@ export const billingOf = (option: unknown, limits: { kind: string }[], hasRespon
 }
 
 /** Whether a reading should raise the warning, and the armed flag after it. */
+/** The context reading the summary is measured on: the model's window and the last response's exact tokens. */
+export type WindowReading = { window: number; tokens?: number; percent?: number }
+
+/** What the breakdown adds: the window the session compacts at, and where that figure came from. */
+export type CompactWindow = { rawMaxTokens?: number; autocompactSource?: string; totalTokens?: number; percentage?: number }
+
+/**
+ * The window the session actually fills: the compaction window when it is
+ * smaller than the model's (the "lower the window to 400K" setting), the
+ * model's otherwise. Tokens stay the exact count of the last response; only
+ * the denominator moves, so the percentage is recomputed against it.
+ */
+export const effectiveWindow = (
+  ctx: WindowReading,
+  b: CompactWindow | undefined,
+): { window: number; tokens?: number; percent?: number; modelWindow?: number; source?: string } => {
+  const tokens = ctx.tokens ?? b?.totalTokens
+  const compact = b?.rawMaxTokens
+  if (compact === undefined || compact <= 0 || compact >= ctx.window) {
+    return { window: ctx.window, tokens, percent: ctx.percent ?? b?.percentage }
+  }
+  return {
+    window: compact,
+    tokens,
+    percent: tokens === undefined ? b?.percentage : (tokens / compact) * 100,
+    modelWindow: ctx.window,
+    source: b?.autocompactSource,
+  }
+}
+
 export const warnStep = (
   percent: number | undefined,
   warn: number,

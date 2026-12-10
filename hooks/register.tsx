@@ -12,6 +12,7 @@ import {
   byOrigin,
   categoryName,
   clock,
+  effectiveWindow,
   kTokens,
   levelColor,
   limitName,
@@ -98,12 +99,15 @@ async function refresh($: EngineInterface, detail: Detail): Promise<void> {
   const usage = await $.session.usage({ breakdown: detail })
   const ctx = usage.context
   const b = ctx.breakdown
+  const w = effectiveWindow(ctx, b)
   const next: Snapshot = {
     at: await $.clock.now(),
     detail,
-    window: ctx.window,
-    tokens: ctx.tokens ?? b?.totalTokens,
-    percent: ctx.percent ?? b?.percentage,
+    window: w.window,
+    modelWindow: w.modelWindow,
+    windowSource: w.source,
+    tokens: w.tokens,
+    percent: w.percent,
     categories: (b?.categories ?? []).map(c => ({ name: c.name, tokens: c.tokens, kind: c.kind })),
     memory: (b?.memoryFiles ?? []).map(m => ({ name: shortPath(m.path, cwd), origin: m.type, tokens: m.tokens })),
     skills: (b?.skills?.skillFrontmatter ?? []).map(k => ({ name: k.name, tokens: k.tokens })),

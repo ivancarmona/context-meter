@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { stepUsd } from '../hooks/format'
+import { effectiveWindow, stepUsd } from '../hooks/format'
 
 const PANE = {
   plugin: 'context-meter',
@@ -43,6 +43,7 @@ const usage = (
   rateLimits: Limits = [{ kind: 'five_hour', percentUsed: 34 }],
   extra: object = {},
   costUsd?: number,
+  context: object = {},
 ) => ({
   ...(costUsd === undefined ? {} : { cost: { usd: costUsd } }),
   startedAt: 0,
@@ -50,6 +51,7 @@ const usage = (
     tokens: percent * 2000,
     window: 200_000,
     percent,
+    ...context,
     breakdown: {
       categories: [
         { name: 'Messages', tokens: percent * 1500, color: 'x', isDeferred: false, kind: 'used' },
@@ -79,7 +81,7 @@ const engine = (
   on: any,
   readings: number[],
   placed = true,
-  at: { now?: number; limits?: Limits; breakdown?: object; costUsd?: number; steps?: object[] } = {},
+  at: { now?: number; limits?: Limits; breakdown?: object; costUsd?: number; steps?: object[]; context?: object } = {},
 ) => {
   const steps = [...(at.steps ?? [])]
   on('turn.step', async function* (_: unknown, e: { turnId: string; index: number }) {
@@ -120,7 +122,7 @@ const engine = (
     calls.push({ breakdown: e?.breakdown })
     const p = readings[Math.min(i, readings.length - 1)] ?? 0
     i += 1
-    return { value: usage(p, at.limits, at.breakdown, at.costUsd) }
+    return { value: usage(p, at.limits, at.breakdown, at.costUsd, at.context) }
   })
   return { calls, toasts, opened, statuses }
 }
@@ -475,4 +477,69 @@ test('placement above shows the band and leaves the status line alone, so nothin
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await band.find({ type: 'Text', text: /Context 58 %/ })).toBeDefined()
   await band.unmount()
+})
+
+// A 1M model whose session compacts at 400k (the "lower the window" setting), 170k in use.
+const LOWERED = {
+  context: { window: 1_000_000, tokens: 170_000, percent: 17 },
+  breakdown: { rawMaxTokens: 400_000, maxTokens: 400_000, autocompactSource: 'settings' },
+}
+
+test('a lowered compaction window is the denominator: band, footer and pane measure against it', ABOVE, async ($, on) => {
+  engine(on, [17], true, LOWERED)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete(TURN)
+
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect((await band.find({ type: 'Text', text: /Context 43 %/ }))?.text).toContain('170k/400k')
+  await band.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await pane.find({ type: 'Text', text: /43 %/ }))?.text).toContain('170k/400k')
+  await pane.unmount()
+})
+
+test('the footer measures against the lowered window too', EN, async ($, on) => {
+  engine(on, [17], true, LOWERED)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete(TURN)
+
+  const ui = await $.ui.mount({ ...FOOTER, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /43 %/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /170k\/400k/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('with the full 1M window the band reads against 1.0M', ABOVE, async ($, on) => {
+  engine(on, [17], true, { ...LOWERED, breakdown: { rawMaxTokens: 1_000_000, maxTokens: 1_000_000, autocompactSource: 'model-default' } })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.complete(TURN)
+
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect((await band.find({ type: 'Text', text: /Context 17 %/ }))?.text).toContain('170k/1.0M')
+  await band.unmount()
+})
+
+test('effective window: the smaller compaction window wins; without a breakdown, the model window stays', EN, async () => {
+  const ctx = { window: 1_000_000, tokens: 170_000, percent: 17 }
+  expect(effectiveWindow(ctx, { rawMaxTokens: 400_000, autocompactSource: 'settings' })).toEqual({
+    window: 400_000,
+    tokens: 170_000,
+    percent: 42.5,
+    modelWindow: 1_000_000,
+    source: 'settings',
+  })
+  expect(effectiveWindow(ctx, undefined)).toEqual({ window: 1_000_000, tokens: 170_000, percent: 17 })
+  expect(effectiveWindow(ctx, { rawMaxTokens: 1_000_000, autocompactSource: 'model-default' })).toEqual({
+    window: 1_000_000,
+    tokens: 170_000,
+    percent: 17,
+  })
+  expect(effectiveWindow({ window: 1_000_000 }, { rawMaxTokens: 400_000, totalTokens: 80_000, percentage: 20 })).toEqual({
+    window: 400_000,
+    tokens: 80_000,
+    percent: 20,
+    modelWindow: 1_000_000,
+    source: undefined,
+  })
+  expect(effectiveWindow(ctx, { rawMaxTokens: 0 })).toEqual({ window: 1_000_000, tokens: 170_000, percent: 17 })
 })
