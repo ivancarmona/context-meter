@@ -539,8 +539,8 @@ export const register: Register = (on, options) => {
     // not: take back any booking still held and book the warning again from the mark.
     // A fresh session has no mark, and nothing to take back.
     try {
-      // A new conversation (/clear) has another transcript: the old mark speaks of a
-      // cache nobody will reuse.
+      // A mark of another transcript is one session.end did not get to drop: it
+      // speaks of a cache nobody will reuse.
       const id = await sessionId($)
       if ((await read($, cacheMark))?.session !== id) await update($, cacheMark, () => null)
       if ((await read($, cacheMark)) !== null) {
@@ -551,6 +551,21 @@ export const register: Register = (on, options) => {
       // The next turn books it again.
     }
     return result
+  })
+
+  // A /clear or a /resume ends the conversation and the process goes on with
+  // another, with no session.start for it: the pending warning and the mark speak
+  // of a cache nobody will reuse. Other endings leave them as they are.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      try {
+        await update($, cacheMark, () => null)
+        await cancelCacheWarn($)
+      } catch {
+        // A timer that still fires finds no mark and stays silent.
+      }
+    }
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
