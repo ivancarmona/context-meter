@@ -816,7 +816,38 @@ test('after a reload the warning is booked again from the kept mark, and the nex
   expect(cancels).toEqual(['cache-expiry', 'cache-expiry'])
 })
 
-test("after /clear the old conversation's cache mark is dropped: no warning about a cache nobody will reuse", EN, async ($, on) => {
+// The engine ends the old conversation and fires no session.start for the new one.
+const clear = async ($: any, reason = 'clear') => {
+  await $.session.end({ reason, sessionId: 'first', resume: { id: 'first' } })
+}
+
+test("after /clear the timer stays silent and the pane drops the old conversation's cache", EN, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  on('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
+  const { notes } = engine(on, [80], true, { steps: [HOUR_STEP], surfaces: ['vscode'], isClockMocked: true })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  await clear($)
+  await clock.advance(50 * 60_000)
+  expect(notes.length).toBe(0)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /Cache/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('after /resume the warning booked in the app is taken back', EN, async ($, on) => {
+  on('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
+  const { notes, cancels } = engine(on, [80], true, { steps: [HOUR_STEP], now: 1000 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await step($)
+  await $.turn.complete(TURN)
+  expect(notes.length).toBe(1)
+  await clear($, 'resume')
+  expect(cancels).toEqual(['cache-expiry'])
+})
+
+test('a reload into another transcript drops the old mark: nothing is booked from it', EN, async ($, on) => {
   let transcript = 'first'
   on('session.id', () => ({ value: transcript }))
   const { notes } = engine(on, [80], true, { steps: [HOUR_STEP], now: 1000 })
@@ -825,7 +856,4 @@ test("after /clear the old conversation's cache mark is dropped: no warning abou
   transcript = 'second'
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   expect(notes.length).toBe(0)
-  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await ui.find({ type: 'Text', text: /Cache/ })).toBeUndefined()
-  await ui.unmount()
 })
