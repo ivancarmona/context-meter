@@ -1,4 +1,4 @@
-import type { Category, Lang, MemoryRow, ModelSpend, Row } from '../types'
+import type { CacheMark, CacheTtl, Category, Lang, MemoryRow, ModelSpend, Row } from '../types'
 
 const STRINGS = {
   en: {
@@ -21,6 +21,12 @@ const STRINGS = {
     exact: 'exact',
     updated: 'updated',
     warn: (p: number) => `Context at ${p}%: consider /compact or a new session.`,
+    cacheExpires: (ttl: string, hm: string) => `Cache (${ttl}): expires around ${hm}`,
+    cacheExpired: (hm: string) => `Cache: expired at ${hm}`,
+    cacheUnknown: 'Cache: lifetime unknown, no warning',
+    cacheNeedsVersion: (min: string) => `The cache warning needs Claude Code ${min} or later`,
+    cacheWarn: (min: number, tokens?: string) =>
+      `The cache expires in about ${min} min${tokens ? ` (≈${tokens} tokens)` : ''}. If you are stopping, close the session now.`,
     opened: 'Context pane opened.',
     failed: 'Could not read the context usage.',
     band: 'Context',
@@ -61,6 +67,12 @@ const STRINGS = {
     exact: 'exacto',
     updated: 'actualizado',
     warn: (p: number) => `Contexto al ${p} %: valora /compact o una sesión nueva.`,
+    cacheExpires: (ttl: string, hm: string) => `Caché (${ttl}): caduca hacia las ${hm}`,
+    cacheExpired: (hm: string) => `Caché: caducó a las ${hm}`,
+    cacheUnknown: 'Caché: plazo desconocido, sin aviso',
+    cacheNeedsVersion: (min: string) => `El aviso de caché necesita Claude Code ${min} o posterior`,
+    cacheWarn: (min: number, tokens?: string) =>
+      `La caché caduca en unos ${min} min${tokens ? ` (≈${tokens} tokens)` : ''}. Si vas a parar, cierra la sesión ahora.`,
     opened: 'Panel de contexto abierto.',
     failed: 'No se pudo leer el uso de contexto.',
     band: 'Contexto',
@@ -410,3 +422,89 @@ export const resetTime = (iso: string | undefined, now: number, lang: Lang): str
   if (d.getTime() - now < 24 * 60 * 60 * 1000) return hm
   return `${WEEKDAYS[lang][d.getDay()]} ${hm}`
 }
+
+/** A cache write's lifetime in milliseconds. */
+export const CACHE_TTL_MS: Record<CacheTtl, number> = { '5m': 300_000, '1h': 3_600_000 }
+
+/** A request's cache figures, as `turn.step` reports them; the lifetime split is absent where nothing names it. */
+export type CacheUse = {
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+  ephemeral_5m_input_tokens?: number
+  ephemeral_1h_input_tokens?: number
+}
+
+/**
+ * The main loop's cache mark after one request that left at `at`. A write sets
+ * the lifetime (the shorter when both were written); a write that names none
+ * makes it unknown rather than guessed; a read alone keeps the last write's
+ * lifetime and restarts its clock; a request that touched no cache leaves the
+ * mark as it was.
+ */
+export const cacheMarkAfter = (prev: CacheMark | null, at: number, u: CacheUse): CacheMark | null => {
+  const w5m = u.ephemeral_5m_input_tokens ?? 0
+  const w1h = u.ephemeral_1h_input_tokens ?? 0
+  if (w5m > 0) return { at, ttl: '5m' }
+  if (w1h > 0) return { at, ttl: '1h' }
+  if (u.cache_creation_input_tokens > 0) return { at }
+  if (u.cache_read_input_tokens > 0) return prev?.ttl ? { at, ttl: prev.ttl } : { at }
+  return prev
+}
+
+/**
+ * How long from `now` until the warning `leadMin` minutes before the cache
+ * expires; undefined when there is nothing to warn of: no mark, an unknown
+ * lifetime, a lead that does not fit inside it, or a warning time already past
+ * (whoever just finished a turn is at the screen).
+ */
+export const cacheWarnDelay = (mark: CacheMark | null, now: number, leadMin: number): number | undefined => {
+  if (!mark?.ttl) return undefined
+  const ttlMs = CACHE_TTL_MS[mark.ttl]
+  const leadMs = leadMin * 60_000
+  if (leadMs >= ttlMs) return undefined
+  const delay = mark.at + ttlMs - leadMs - now
+  return delay > 0 ? delay : undefined
+}
+
+/** The first Claude Code that reports how long each cache write lives. */
+export const CACHE_MIN_VERSION = '2.1.332'
+
+/** Whether version `v` (`2.1.340`, maybe with a suffix) is `min` or later; undefined when it cannot be read. */
+export const isVersionAtLeast = (v: string | undefined, min: string): boolean | undefined => {
+  const parse = (x: string) => x.match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number)
+  const a = v === undefined ? undefined : parse(v)
+  const b = parse(min)
+  if (!a || !b) return undefined
+  for (let i = 0; i < 3; i += 1) {
+    const x = a[i] ?? 0
+    const y = b[i] ?? 0
+    if (x !== y) return x > y
+  }
+  return true
+}
+
+/** The `cacheWarnMinutes` option: a whole number of minutes from 1 to 59, 10 otherwise. */
+export const cacheLeadMinutes = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && Math.round(value) >= 1 && Math.round(value) <= 59
+    ? Math.round(value)
+    : 10
+
+/** The pane's cache line: when the main loop's cache expires, or why there is no warning. */
+export const cacheLine = (
+  mark: CacheMark | null,
+  now: number,
+  lang: Lang,
+  isSupported: boolean | undefined,
+): string | undefined => {
+  const t = strings(lang)
+  if (isSupported === false) return t.cacheNeedsVersion(CACHE_MIN_VERSION)
+  if (!mark) return undefined
+  if (!mark.ttl) return t.cacheUnknown
+  const expires = mark.at + CACHE_TTL_MS[mark.ttl]
+  const hm = clock(new Date(expires).toISOString())
+  return expires > now ? t.cacheExpires(mark.ttl === '1h' ? '1 h' : '5 min', hm) : t.cacheExpired(hm)
+}
+
+/** Whether the mark's cache is still alive at `now`: a warning timed for it must not speak of a cache already gone. */
+export const isCacheLive = (mark: CacheMark | null, now: number): boolean =>
+  mark?.ttl !== undefined && now < mark.at + CACHE_TTL_MS[mark.ttl]
