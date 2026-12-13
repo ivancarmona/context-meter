@@ -12,6 +12,7 @@ import {
   byOrigin,
   categoryName,
   clock,
+  effectiveWindow,
   kTokens,
   levelColor,
   limitName,
@@ -24,6 +25,7 @@ import {
   topWithRest,
   usedCategories,
   warnStep,
+  windowSourceName,
 } from './format'
 
 const PANE = 'context-meter'
@@ -98,12 +100,15 @@ async function refresh($: EngineInterface, detail: Detail): Promise<void> {
   const usage = await $.session.usage({ breakdown: detail })
   const ctx = usage.context
   const b = ctx.breakdown
+  const w = effectiveWindow(ctx, b)
   const next: Snapshot = {
     at: await $.clock.now(),
     detail,
-    window: ctx.window,
-    tokens: ctx.tokens ?? b?.totalTokens,
-    percent: ctx.percent ?? b?.percentage,
+    window: w.window,
+    modelWindow: w.modelWindow,
+    windowSource: w.source,
+    tokens: w.tokens,
+    percent: w.percent,
     categories: (b?.categories ?? []).map(c => ({ name: c.name, tokens: c.tokens, kind: c.kind })),
     memory: (b?.memoryFiles ?? []).map(m => ({ name: shortPath(m.path, cwd), origin: m.type, tokens: m.tokens })),
     skills: (b?.skills?.skillFrontmatter ?? []).map(k => ({ name: k.name, tokens: k.tokens })),
@@ -117,9 +122,10 @@ async function refresh($: EngineInterface, detail: Detail): Promise<void> {
   await update($, snapshot, () => next)
 
   const was = await read($, isWarned)
-  const step = warnStep(ctx.percent, warnPercent, was)
+  // The same effective percentage the band shows, so a lowered window warns in time.
+  const step = warnStep(next.percent, warnPercent, was)
   if (step.isWarned !== was) await update($, isWarned, () => step.isWarned)
-  if (step.toast && ctx.percent !== undefined) $.ui.toast(strings(lang).warn(Math.round(ctx.percent)))
+  if (step.toast && next.percent !== undefined) $.ui.toast(strings(lang).warn(Math.round(next.percent)))
 }
 
 // Refreshes with the busy flag up, so the recount button says it is counting.
@@ -338,6 +344,12 @@ function detailView(els: Els, s: Snapshot | null, o: Shown) {
       {s.autoCompactAt !== undefined && (
         <Text dimColor>
           {t.autoCompactAt} {kTokens(s.autoCompactAt)}
+        </Text>
+      )}
+      {s.modelWindow !== undefined && (
+        <Text dimColor>
+          {t.modelWindow(kTokens(s.window), kTokens(s.modelWindow))}
+          {s.windowSource ? ` (${windowSourceName(s.windowSource, lang)})` : ''}
         </Text>
       )}
       {guidelines(els, s, rows)}

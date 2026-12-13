@@ -29,7 +29,12 @@ export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type Snapshot = {
   at: number
   detail: Detail
+  /** The window the session fills: the compaction window when smaller than the model's. */
   window: number
+  /** The model's own window, present only when the compaction window is smaller. */
+  modelWindow?: number
+  /** Where the smaller compaction window came from (`settings`, `env`…), as the engine reports it. */
+  windowSource?: string
   tokens?: number
   percent?: number
   categories: Category[]

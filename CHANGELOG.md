@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/): before 1.0, a minor bump for new features or changed behaviour, a patch bump for fixes.
 
+## 0.2.2 — 2026-12-10
+
+### Fixed
+
+- With the context window lowered (for example to 400K on a 1M model), the band, the footer and the pane measured the percentage against the model's 1M window. They now measure against the window the session compacts in, so `170k/400k` reads 43 % instead of 17 %.
+- The warning threshold uses that same percentage, so it toasts in time with a lowered window.
+
+### Added
+
+- When the session's window is smaller than the model's, the pane says so and where it comes from (`Window 400k of the model's 1.0M (settings)`).
+
 ## 0.2.1 — 2026-11-22
 
 First public release, on GitHub.
