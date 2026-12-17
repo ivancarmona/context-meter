@@ -2,6 +2,19 @@
 
 A Claude Code mod that shows, right above the prompt, how full the context window is and what is filling it. It works in the terminal, the desktop app and the VS Code extension.
 
+## Quick install
+
+In a Claude Code session, run:
+
+```
+/plugin marketplace add ivancarmona/context-meter
+/plugin install context-meter@context-meter
+```
+
+Then open a new session (or run `/reload-plugins`): a `Context …` line appears above the prompt. Other ways to install are under [Install](#install).
+
+## What you see
+
 Above the prompt, always (each percentage green, yellow or red by level; the rest dim):
 
 ```
@@ -49,19 +62,32 @@ Weekly: 12 % (resets Thu 15:00)
 
 ## Install
 
-From a terminal session of Claude Code:
+The plugin installs at user scope, so it loads in every new session: terminal, desktop app and VS Code panel. Every option has a default; change them later in `/config` (see [Options](#options)).
+
+### In a Claude Code session
 
 ```
-/plugin install context-meter --marketplace ivancarmona/context-meter
+/plugin marketplace add ivancarmona/context-meter
+/plugin install context-meter@context-meter
 ```
 
-Or from a shell:
+### From a shell
+
+One command adds the marketplace and installs the plugin:
 
 ```
 claude plugin install context-meter --marketplace ivancarmona/context-meter
 ```
 
-VS Code extension users without the `claude` CLI on their PATH can run the same command with the binary bundled in the extension: `<extensions folder>/anthropic.claude-code-<version>/resources/native-binary/claude(.exe)`. A plugin installed at user scope loads in every new session, the VS Code panel included.
+### VS Code without the `claude` CLI
+
+If `claude` is not on your PATH, run the same shell command with the binary that ships inside the extension. For example, on Windows:
+
+```
+~/.vscode/extensions/anthropic.claude-code-2.1.340-win32-x64/resources/native-binary/claude.exe plugin install context-meter --marketplace ivancarmona/context-meter
+```
+
+The folder name carries your extension's version and platform; on macOS and Linux the binary is `claude`, without `.exe`.
 
 ### From a local folder
 
