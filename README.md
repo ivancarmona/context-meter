@@ -1,21 +1,27 @@
 # context-meter
 
-A Claude Code mod that shows, right above the prompt, how full the context window is and what is filling it. It works in the terminal, the desktop app and the VS Code extension.
+A Claude Code mod that shows, next to the prompt, how full the context window is and what is filling it. It works in the terminal, the desktop app and the VS Code extension.
 
 ## Quick install
 
-In a Claude Code session, run:
+In a terminal session of Claude Code, run:
 
 ```
 /plugin marketplace add ivancarmona/context-meter
 /plugin install context-meter@context-meter
 ```
 
-Then open a new session (or run `/reload-plugins`): a `Context …` line appears above the prompt. Other ways to install are under [Install](#install).
+Or, from a shell, in one command:
+
+```
+claude plugin install context-meter --marketplace ivancarmona/context-meter
+```
+
+Then open a new session (or run `/reload-plugins`): a `Context …` line appears in the prompt footer (terminal, desktop app) or in a band above the prompt (VS Code). It needs Claude Code 2.1.322 or later ([Requirements](#requirements)). Other ways to install are under [Install](#install).
 
 ## What you see
 
-Above the prompt, always (each percentage green, yellow or red by level; the rest dim):
+Always, in the prompt footer (terminal, desktop app) or a band above the prompt (VS Code). Each percentage is green, yellow or red by level; the rest is dim:
 
 ```
 Context 13 % · 131k/1.0M · 5 h 34 % · Weekly 12 %   [Detail]
@@ -64,7 +70,7 @@ Weekly: 12 % (resets Thu 15:00)
 
 The plugin installs at user scope, so it loads in every new session: terminal, desktop app and VS Code panel. Every option has a default; change them later in `/config` (see [Options](#options)).
 
-### In a Claude Code session
+### In a terminal session of Claude Code
 
 ```
 /plugin marketplace add ivancarmona/context-meter
@@ -81,7 +87,7 @@ claude plugin install context-meter --marketplace ivancarmona/context-meter
 
 ### VS Code without the `claude` CLI
 
-If `claude` is not on your PATH, run the same shell command with the binary that ships inside the extension. For example, on Windows:
+If `claude` is not on your PATH, run the same shell command with the binary that ships inside the extension. For example, in PowerShell on Windows:
 
 ```
 ~/.vscode/extensions/anthropic.claude-code-2.1.340-win32-x64/resources/native-binary/claude.exe plugin install context-meter --marketplace ivancarmona/context-meter

@@ -6,7 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- README: a Quick install section right under the introduction, with the two commands to run in a Claude Code session and what appears afterwards. The Install section now splits the session, shell and VS Code ways, with a worked path to the binary bundled in the VS Code extension.
+- README: a Quick install section right under the introduction, with the two commands to run in a terminal session of Claude Code, the one-command shell install, where the summary appears afterwards on each surface and the minimum Claude Code version. The Install section now splits the session, shell and VS Code ways, with a worked path to the binary bundled in the VS Code extension.
+- README: the introduction and the summary preview said the summary sits above the prompt; in the terminal and the desktop app it sits in the prompt footer.
 
 ## 0.3.0 — 2026-12-10
 
